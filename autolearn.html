@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>AutoLearn-PLC — Prototype</title>
+  <style>
+    :root{--bg:#0f172a;--card:#0b1220;--muted:#94a3b8;--accent:#10b981}
+    body{font-family:Inter,Segoe UI,Arial;background:linear-gradient(180deg,#071029, #071a2a);color:#e6eef6;margin:0;padding:20px}
+    .container{max-width:1000px;margin:0 auto}
+    header{display:flex;align-items:center;justify-content:space-between}
+    h1{font-size:20px;margin:0}
+    .nav button{margin-left:8px}
+    .card{background:rgba(255,255,255,0.03);padding:16px;border-radius:8px;margin-top:16px}
+    .grid{display:grid;grid-template-columns:220px 1fr;gap:12px}
+    .palette .item{background:rgba(255,255,255,0.04);padding:8px;border-radius:6px;margin-bottom:8px;cursor:grab}
+    .ladder{min-height:160px;border:2px dashed rgba(255,255,255,0.06);padding:12px;border-radius:6px;display:flex;align-items:center}
+    .rung{display:flex;gap:8px;align-items:center}
+    .component{background:rgba(255,255,255,0.02);padding:8px 12px;border-radius:6px;border:1px solid rgba(255,255,255,0.03)}
+    .runbar{display:flex;justify-content:space-between;align-items:center;margin-top:12px}
+    .ai-box{margin-top:12px;background:rgba(255,255,255,0.02);padding:12px;border-radius:6px;min-height:80px}
+    .motor{width:64px;height:64px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#4b5563;color:white}
+    .motor.off{background:gray}
+    .motor.on{background:var(--accent);animation:spin 0.8s linear infinite}
+    @keyframes spin{from{transform:rotate(0)}to{transform:rotate(360deg)}}
+    .xp{display:flex;gap:8px;align-items:center}
+    .badge{display:inline-block;background:#111827;padding:6px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.03)}
+    input[type=text]{padding:6px;border-radius:6px;border:1px solid rgba(255,255,255,0.06);background:transparent;color:inherit}
+    .hint{color:#fef08a}
+    .small{font-size:13px;color:var(--muted)}
+    .leader{display:flex;gap:12px}
+    .danger{color:#fb7185}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>AutoLearn-PLC</h1>
+      <div class="leader">
+        <div class="xp card" id="xpDisplay">XP: 0</div>
+        <div class="badge card" id="badgeDisplay">No badges</div>
+        <div class="small card">Attempts: <span id="attempts">0</span></div>
+      </div>
+    </header>
+
+    <div class="card">
+      <div style="display:flex;align-items:center;gap:12px;justify-content:space-between">
+        <div>
+          <strong>Welcome to AutoLearn-PLC</strong>
+          <div class="small">An AI-guided, hardware-free PLC ladder logic learning prototype.</div>
+        </div>
+        <div>
+          <button id="startPractice">Start PLC Practice</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="builderArea" style="display:none">
+      <div class="grid">
+        <div class="card palette">
+          <h3>Component Palette</h3>
+          <div draggable="true" class="item" data-type="contact" data-name="Start" data-variant="NO">Start Button (NO contact)</div>
+          <div draggable="true" class="item" data-type="contact" data-name="Stop" data-variant="NC">Stop Button (NC contact)</div>
+          <div draggable="true" class="item" data-type="contact" data-name="E-Stop" data-variant="NC">Emergency Stop (E-Stop) (NC)</div>
+          <div draggable="true" class="item" data-type="coil" data-name="Motor">Motor Coil</div>
+          <hr />
+          <div class="small">Drag components into the ladder area (single rung only).</div>
+          <hr />
+          <div class="small">Optional OpenAI API Key for real AI responses:</div>
+          <input id="openaiKey" type="text" placeholder="Paste OpenAI key (sk-...)" />
+          <div class="small">(Stored in session only)</div>
+        </div>
+
+        <div>
+          <div style="display:flex;align-items:center;justify-content:space-between">
+            <h3>Ladder Area</h3>
+            <div>
+              <label class="small">Case:</label>
+              <select id="caseSelect">
+                <option value="basic">Case 1: Start–Stop Motor</option>
+                <option value="safety">Case 2: Motor with Emergency Stop</option>
+              </select>
+            </div>
+          </div>
+          <div id="ladder" class="ladder" ondragover="event.preventDefault()" ondrop="dropHandler(event)">
+            <div class="rung" id="rung"></div>
+          </div>
+
+          <div class="runbar">
+            <div>
+              <button id="runBtn">Run Simulation</button>
+              <button id="clearBtn">Clear</button>
+            </div>
+            <div class="xp small">XP: <span id="xpSmall">0</span></div>
+          </div>
+
+          <div class="card" style="margin-top:12px;display:flex;gap:12px;align-items:center">
+            <div id="motorIcon" class="motor off">⚙️</div>
+            <div style="flex:1">
+              <div class="small">Motor Status: <span id="motorStatus">OFF</span></div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center">
+              <button id="toggleEStop" style="display:none">Press E-Stop</button>
+              <div id="hintArea" class="small"></div>
+            </div>
+          </div>
+
+          <div class="ai-box" id="aiBox"><strong>AI Tutor:</strong><div id="aiText">Run the simulation to get feedback.</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // State and persistence
+    const STORAGE = {
+      xp: 'autolearn_xp',
+      badges: 'autolearn_badges',
+      mistakes: 'autolearn_mistakes',
+      ladder: 'autolearn_ladder',
+      attempts: 'autolearn_attempts'
+    }
+
+    function loadJSON(key, fallback){try{return JSON.parse(localStorage.getItem(key))||fallback}catch(e){return fallback}}
+    function saveJSON(key,val){localStorage.setItem(key,JSON.stringify(val))}
+
+    let xp = parseInt(localStorage.getItem(STORAGE.xp)||'0',10)
+    let badges = loadJSON(STORAGE.badges,[])
+    let mistakes = loadJSON(STORAGE.mistakes,{motor_alone:0,missing_start:0,missing_stop:0,wrong_order:0,missing_estop:0,wrong_estop_type:0,motor_before_safety:0})
+    let ladder = loadJSON(STORAGE.ladder, {rung:[]})
+    // If persisted model is simple (rung of strings), convert to internal component objects
+    if(ladder && Array.isArray(ladder.rung) && ladder.rung.length>0 && typeof ladder.rung[0] === 'string'){
+      const mapName = (s)=>{
+        const n = String(s).replace(/-/g,' ').toUpperCase();
+        if(n.includes('MOTOR')) return {type:'coil', name:'Motor'};
+        if(n.includes('E STOP')||n.includes('E-STOP')) return {type:'contact', name:'E-Stop', variant:'NC'};
+        if(n.includes('START')) return {type:'contact', name:'Start', variant:'NO'};
+        if(n.includes('STOP')) return {type:'contact', name:'Stop', variant:'NC'};
+        return {type:'contact', name:s}
+      }
+      const comps = ladder.rung.map(mapName)
+      const initialSelectedCase = ladder.case
+      ladder = { rung: comps }
+    }
+    let attempts = parseInt(localStorage.getItem(STORAGE.attempts)||'0',10)
+    let lastErrorCount = 0
+    let lastRunValid = false
+    let selectedCase = (typeof initialSelectedCase !== 'undefined' && initialSelectedCase === 'safety') ? 'safety' : 'basic'
+    let eStopPressed = false
+
+    // UI refs
+    const xpDisplay = document.getElementById('xpDisplay')
+    const xpSmall = document.getElementById('xpSmall')
+    const badgeDisplay = document.getElementById('badgeDisplay')
+    const rungEl = document.getElementById('rung')
+    const motorIcon = document.getElementById('motorIcon')
+    const motorStatus = document.getElementById('motorStatus')
+    const aiText = document.getElementById('aiText')
+    const hintArea = document.getElementById('hintArea')
+    const attemptsEl = document.getElementById('attempts')
+    const caseSelect = document.getElementById('caseSelect')
+    const toggleEStopBtn = document.getElementById('toggleEStop')
+
+    // reflect persisted case in selector
+    if(caseSelect) caseSelect.value = selectedCase
+
+    // CSS for emergency state
+    const style = document.createElement('style'); style.innerHTML = '.motor.emergency{background:#ef4444;animation:none}'; document.head.appendChild(style)
+
+    caseSelect.addEventListener('change', ()=>{selectedCase = caseSelect.value; aiText.innerHTML='<strong>AI Tutor:</strong><div>Switched to '+(selectedCase==='basic'?'Start–Stop Motor':'Motor with Emergency Stop')+'</div>'; renderRung(); updateEStopButton()})
+
+    function renderHeader(){xpDisplay.textContent = 'XP: ' + xp; xpSmall.textContent = xp; badgeDisplay.textContent = badges.length? 'Badge: ' + badges.join(', ') : 'No badges'; attemptsEl.textContent = attempts}
+
+    function defaultVariantFor(name){ if(name==='Start') return 'NO'; if(name==='Stop') return 'NC'; if(name==='E-Stop') return 'NC'; return 'NO' }
+
+    function renderRung(){
+      rungEl.innerHTML = '';
+      ladder.rung.forEach((c,idx)=>{
+        const d = document.createElement('div');
+        d.className = 'component';
+        if(c.type === 'contact'){
+          const variant = c.variant || defaultVariantFor(c.name);
+          d.textContent = c.name + ' (' + variant + ')';
+        } else d.textContent = c.name;
+        d.dataset.idx = idx;
+        d.onclick = ()=>{
+          if(confirm('Remove component?')){ ladder.rung.splice(idx,1); saveModel(); renderRung(); updateEStopButton(); return }
+          if(c.type === 'contact'){
+            if(confirm('Toggle contact type? OK toggles NC↔NO')){ c.variant = (c.variant === 'NC' ? 'NO' : 'NC'); saveModel(); renderRung(); updateEStopButton(); }
+          }
+        };
+        rungEl.appendChild(d);
+      });
+      updateEStopButton();
+      saveModel();
+    }
+
+    // Persist model to STORAGE.ladder in the required simple format
+    function saveModel(){ try{ const simple = { case: selectedCase==='safety'?'safety':'start_stop', rung: ladder.rung.map(c=> (c.name||'').toUpperCase().replace(/ /g,'-')) }; saveJSON(STORAGE.ladder, simple); }catch(e){console.error(e)} }
+
+    function dropHandler(ev){
+      ev.preventDefault();
+      const type = ev.dataTransfer.getData('type');
+      const name = ev.dataTransfer.getData('name');
+      const variant = ev.dataTransfer.getData('variant');
+      if(!type||!name) return;
+      const limit = (selectedCase === 'safety' ? 4 : 3);
+      if(ladder.rung.length >= limit){ alert('Single rung: limit reached for this case'); return }
+      let newComp = null;
+      if(type === 'contact'){ newComp = {type:'contact', name:name, variant: variant || defaultVariantFor(name), state:true} }
+      else { newComp = {type:'coil', name:name} }
+      ladder.rung.push(newComp);
+      saveModel(); renderRung();
+    }
+
+    document.querySelectorAll('.palette .item').forEach(it=>{
+      it.addEventListener('dragstart', e=>{ e.dataTransfer.setData('type', it.dataset.type); e.dataTransfer.setData('name', it.dataset.name); if(it.dataset.variant) e.dataTransfer.setData('variant', it.dataset.variant) })
+    })
+
+    document.getElementById('startPractice').addEventListener('click', ()=>{ document.getElementById('builderArea').style.display='block'; window.scrollTo(0,document.body.scrollHeight) })
+
+    document.getElementById('clearBtn').addEventListener('click', ()=>{ if(confirm('Clear rung?')){ ladder.rung = []; saveModel(); renderRung(); setMotor(false); aiText.innerHTML = 'AI Tutor: cleared.' } })
+
+    document.getElementById('runBtn').addEventListener('click', async ()=>{
+      const prevValid = lastRunValid;
+      attempts++; localStorage.setItem(STORAGE.attempts, attempts); renderHeader(); eStopPressed = false; updateEStopButton(); const result = validateLadder(); lastRunValid = result.ok; if(result.ok){ setMotor(true); await handleSuccess(result, prevValid); } else { setMotor(false); await handleError(result) }
+    })
+
+    toggleEStopBtn.addEventListener('click', ()=>{ // simulate pressing/releasing E-Stop during simulation
+      eStopPressed = !eStopPressed; updateEStopButton(); if(eStopPressed){ // stop motor immediately
+        setMotor(false, true); aiText.innerHTML = '<strong>AI Tutor:</strong><div>E-Stop pressed: safety engaged, motor stopped immediately.</div>'
+      } else { // release: re-run validation
+        const res = validateLadder(); if(res.ok) { setMotor(true); aiText.innerHTML = '<strong>AI Tutor:</strong><div>E-Stop released: logic valid, motor runs.</div>' } else { aiText.innerHTML = '<strong>AI Tutor:</strong><div>E-Stop released but logic invalid.</div>' }
+      }
+    })
+
+    function updateEStopButton(){ const hasEstop = ladder.rung.some(x=>x.name==='E-Stop'); toggleEStopBtn.style.display = hasEstop ? 'inline-block' : 'none'; toggleEStopBtn.textContent = eStopPressed ? 'Release E-Stop' : 'Press E-Stop' }
+
+    function setMotor(on, emergency=false){ if(emergency){ motorIcon.classList.remove('on'); motorIcon.classList.add('emergency'); motorStatus.textContent='STOPPED (E-STOP)'; } else if(on && !eStopPressed){ motorIcon.classList.remove('off','emergency'); motorIcon.classList.add('on'); motorStatus.textContent='ON' } else { motorIcon.classList.remove('on','emergency'); motorIcon.classList.add('off'); motorStatus.textContent='OFF' } }
+
+    function validateLadder(){
+      const r = ladder.rung;
+      const names = r.map(x=>x.name);
+      const hasMotor = r.some(x=>x.type==='coil');
+      const hasStart = names.includes('Start');
+      const hasStop = names.includes('Stop');
+      const hasEstop = names.includes('E-Stop');
+      let errors = [];
+
+      const motorIdx = r.findIndex(x=>x.type==='coil');
+      const startIdx = r.findIndex(x=>x.name==='Start');
+      const stopIdx = r.findIndex(x=>x.name==='Stop');
+      const estopIdx = r.findIndex(x=>x.name==='E-Stop');
+
+      // Basic rules (Case 1)
+      if(selectedCase==='basic'){
+        if(hasMotor && r.length===1 && r[0].type==='coil') errors.push({code:'motor_alone', msg:'Motor cannot run without an input contact'})
+        if(hasMotor && !hasStart) errors.push({code:'missing_start', msg:'Add Start button before Motor to control it'})
+        if(hasMotor && !hasStop) errors.push({code:'missing_stop', msg:'Add Stop button for safety'})
+        if(hasMotor && motorIdx !== r.length-1) errors.push({code:'wrong_order', msg:'Output must be at the end of ladder logic'})
+        // require order Start -> Stop -> Motor when all present
+        if(startIdx!==-1 && stopIdx!==-1 && motorIdx!==-1 && !(startIdx < stopIdx && stopIdx < motorIdx)) errors.push({code:'wrong_order', msg:'Order should be START → STOP → MOTOR'})
+      }
+
+      // Safety rules (Case 2)
+      if(selectedCase==='safety'){
+        if(!hasEstop) errors.push({code:'missing_estop', msg:'Safety violation: Motor requires Emergency Stop'})
+        if(hasMotor && !hasStart) errors.push({code:'missing_start', msg:'Add Start button before Motor to control it'})
+        if(hasMotor && !hasStop) errors.push({code:'missing_stop', msg:'Add Stop button for safety'})
+        // check E-Stop type
+        const estop = r.find(x=>x.name==='E-Stop')
+        if(estop && estop.variant && estop.variant!=='NC') errors.push({code:'wrong_estop_type', msg:'Emergency Stop must be Normally Closed'})
+        // ensure motor is last and safety before outputs
+        if(hasMotor && estopIdx!==-1 && motorIdx!==-1 && motorIdx < estopIdx) errors.push({code:'motor_before_safety', msg:'Safety devices must come before outputs'})
+        // enforce order E-STOP -> START -> STOP -> MOTOR when all present
+        if(estopIdx!==-1 && startIdx!==-1 && stopIdx!==-1 && motorIdx!==-1){ if(!(estopIdx < startIdx && startIdx < stopIdx && stopIdx < motorIdx)) errors.push({code:'wrong_order', msg:'Order should be E-STOP → START → STOP → MOTOR'}) }
+      }
+
+      const ok = errors.length===0 && hasMotor && hasStart && hasStop && (selectedCase==='basic' ? (motorIdx===r.length-1) : (selectedCase==='safety' ? (motorIdx===r.length-1 && hasEstop) : false))
+      return {ok, errors}
+    }
+
+    async function handleError(result){
+      const err = result.errors[0]; // pick first
+      result.errors.forEach(e=>{ if(mistakes[e.code]!==undefined) mistakes[e.code]++; else mistakes[e.code]=1 })
+      saveJSON(STORAGE.mistakes,mistakes)
+      lastErrorCount = result.errors.length
+      let extra=''
+      if(Object.values(mistakes).some(v=>v>2)) extra = '<div class="hint">Remember: Motor must have Start contact first, then Stop for safety.</div>'
+      const aiResp = await askAi(result.errors)
+      aiText.innerHTML = '<strong>AI Tutor:</strong><div>' + aiResp + '</div>' + extra
+      renderHeader(); renderRung();
+    }
+
+    async function handleSuccess(result, prevValid){
+      // prevValid = whether the last run was valid (true) before this run
+      if(!prevValid) { xp += 5 } // fixed an error
+      if(selectedCase==='safety'){
+        xp += 15
+        if(!badges.includes('Safety Aware Engineer')){ badges.push('Safety Aware Engineer'); saveJSON(STORAGE.badges,badges) }
+      } else {
+        xp += 10
+        if(!badges.includes('First Motor Run')){ badges.push('First Motor Run'); saveJSON(STORAGE.badges,badges) }
+      }
+      saveJSON(STORAGE.xp,xp);
+      lastErrorCount = 0
+      const aiResp = await askAi([])
+      aiText.innerHTML = '<strong>AI Tutor:</strong><div>' + aiResp + '</div>'
+      renderHeader(); renderRung();
+    }
+
+    async function askAi(errors){
+      const present = {Start: ladder.rung.some(x=>x.name==='Start'), Stop: ladder.rung.some(x=>x.name==='Stop'), Motor: ladder.rung.some(x=>x.name==='Motor'), Estop: ladder.rung.some(x=>x.name==='E-Stop')}
+      const rungOrder = ladder.rung.map(c=> c.type==='contact' ? (c.name + (c.variant?`(${c.variant})`:'')) : c.name).join(' -> ')
+      let promptBase = `You are a PLC tutor for beginners. The student created ladder logic for case: ${selectedCase==='safety'?'Safety Interlock':'Start-Stop'} with rung: ${rungOrder}.\n- Start present or missing: ${present.Start}\n- Stop present or missing: ${present.Stop}\n- Motor present: ${present.Motor}`
+      if(selectedCase==='safety') promptBase += `\n- Emergency Stop present: ${present.Estop}`
+      if(errors && errors.length) promptBase += `\nErrors: ${errors.map(e=>e.code+': '+e.msg).join('; ')}`
+      promptBase += `\nExplain in simple English:\n1. Why the logic fails (or why it works)\n2. What concept the student learns\n3. How to fix it (if incorrect)\nKeep explanation short, friendly, and beginner-focused.`
+
+      // Add safety guidance when in safety case
+      if(selectedCase==='safety') promptBase += `\nAlso explain why safety is mandatory in PLC systems, difference between NO and NC contacts, and real-world industrial relevance.`
+
+        const key = sessionStorage.getItem('OPENAI_KEY') || document.getElementById('openaiKey').value.trim()
+        if(key){ try{ const resp = await fetch('https://api.openai.com/v1/chat/completions',{ method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key}, body: JSON.stringify({model:'gpt-3.5-turbo',messages:[{role:'system',content:'You are a PLC tutor for beginners. Keep responses short (3-4 lines), friendly, and beginner-focused.'},{role:'user',content:promptBase}],max_tokens:320,temperature:0.2}) })
+          const j = await resp.json(); const text = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content ? j.choices[0].message.content : JSON.stringify(j); sessionStorage.setItem('OPENAI_KEY', key); return text }catch(e){ return 'AI service error — ' + e.message } }
+
+      // Fallback explanations
+      if(selectedCase==='safety'){
+        if(!present.Estop) return 'Safety violation: add an Emergency Stop before other inputs so the motor can be quickly isolated.'
+        const estop = ladder.rung.find(x=>x.name==='E-Stop')
+        if(estop && estop.variant && estop.variant!=='NC') return 'Emergency Stop must be Normally Closed (NC). NC means the circuit is closed in normal state; pressing it opens the circuit and stops the machine.'
+        if(present.Motor && present.Estop && present.Start && present.Stop) return 'Good job! Safety devices (E-Stop) are before inputs and Motor is at the end. NC (Normally Closed) E-Stop ensures the safety circuit opens when pressed. In industry, E-Stops allow immediate shutdown to protect people and equipment.'
+      }
+
+      // basic fallback
+      if(!present.Motor) return 'There is no Motor output; add a Motor coil at the end to see the machine run.'
+      if(present.Motor && !present.Start && !present.Stop) return 'Motor alone: There is no input contact to power the motor. Learn: a coil (Motor) needs input contacts to control it. Fix: add a Start contact before the Motor and a Stop for safety.'
+      if(present.Motor && present.Start && !present.Stop) return 'Missing Stop: You have a Start but no Stop. Learn: Stop is a safety input to remove power. Fix: add Stop after Start and before Motor.'
+      if(present.Motor && !present.Start && present.Stop) return 'Missing Start: You have a Stop but not Start. Learn: Start is the input to energize the rung. Fix: add Start before the Stop and Motor.'
+      const motorIdx = ladder.rung.findIndex(x=>x.type==='coil')
+      if(motorIdx !== ladder.rung.length-1) return 'Motor must be the last element (outputs at the end). Fix: place the Motor coil after the contacts.'
+      return 'Good job! The logic follows Start → Stop → Motor. Concept: Inputs (contacts) control outputs (coils). Your Motor will run because inputs are present in the correct order.'
+    }
+
+    // initial render
+    renderHeader(); renderRung(); setMotor(false)
+
+    // extra: update key storage on change
+    document.getElementById('openaiKey').addEventListener('change', (e)=>{sessionStorage.setItem('OPENAI_KEY', e.target.value.trim())})
+
+    // Demo flow helper: expose ladder to console
+    window.autolearn = {ladder,save(){ saveModel(); renderRung() },validate:validateLadder}
+  </script>
+</body>
+</html>
